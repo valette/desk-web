@@ -14,15 +14,13 @@ import { getCookie, base64Encode, loadScript, executeScriptText } from './intern
 function defaultBaseURL () {
 	const cookie = getCookie( 'homeURL' );
 	if ( cookie ) return cookie;
-	const href = window.location.href.split( '?' ).shift();
-	const extension = href.split( '/' ).pop().split( '?' )[ 0 ].split( '.' ).pop();
-	let h = href;
-	if ( extension === 'html' ) {
-		const parts = href.split( '/' );
-		parts.pop();
-		h = parts.join( '/' ) + '/';
-	}
-	return h;
+	// No homeURL cookie : the page may be served from a dataDir-mounted path
+	// (e.g. /ui/compiled/source/...), where the page's own directory is not the
+	// server root (which holds the socket.io endpoint and the file data dirs).
+	// Fall back to the server root (same origin).
+	const origin = window.location.origin;
+	if ( origin && origin !== 'null' ) return origin + '/';
+	return window.location.href.split( '?' ).shift();
 }
 
 class ActionsManager extends EventEmitter {
