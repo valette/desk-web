@@ -9,7 +9,7 @@
  */
 import { io } from 'socket.io-client';
 import { EventEmitter } from './internals/event-emitter.js';
-import { getCookie, base64Encode, loadScript, executeScriptText } from './internals/dom.js';
+import { getCookie, base64Encode, executeScriptText } from './internals/dom.js';
 
 function defaultBaseURL () {
 	const cookie = getCookie( 'homeURL' );
@@ -249,30 +249,12 @@ class ActionsManager extends EventEmitter {
 
 	/**
 	 * Sets the current settings (from server or static actions.json).
+	 * Note: UI init scripts (`settings.init`) are loaded by `desk-ui`, not here.
 	 */
 	__setSettings ( settings ) {
 		const wasInit = this.__settings && !this.__settings.not_initialised;
 		this.__settings = settings || this.__settings;
-		if ( settings?.init && !wasInit && !this.__static ) {
-			this.includeInitScripts( settings.init ).then(
-				() => this.emit( 'changeReady' ),
-				e => console.warn( e ) );
-		} else if ( !wasInit ) {
-			this.emit( 'changeReady' );
-		}
-	}
-
-	/**
-	 * Loads the server-provided init scripts (code/init/*.js).
-	 * @param init {Array} list of init file paths
-	 */
-	async includeInitScripts ( init ) {
-		if ( !init ) return;
-		const { FileSystem } = await import( './filesystem.js' );
-		await Promise.all( ( init || [] ).map( async file => {
-			const url = FileSystem.getFileURL( file );
-			await loadScript( url );
-		} ) );
+		if ( !wasInit ) this.emit( 'changeReady' );
 	}
 
 	getSettings () {
