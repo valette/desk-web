@@ -22,6 +22,8 @@ modules so web apps can talk to a desk server without the full UI stack.
 1. **No browser globals.** Never assign `window.desk` or any other global.
    Everything is imported/exported by name. (`window`/`document` are only
    touched lazily inside methods, guarded so the module loads in Node too.)
+   The single exception is Electron mode, where `window.prompt` is wired to
+   `ipcRenderer.sendSync('prompt', { title, val })`.
 2. **Promise-only API.** No callback parameters, no `*Async` suffixes, no
    `promisify`. Public methods return native Promises. If a method is
    synchronous by nature (path helpers), keep it synchronous but do not add
@@ -55,16 +57,22 @@ modules so web apps can talk to a desk server without the full UI stack.
 ## Public API surface (from `src/index.js`)
 
 - `Actions` — RPC dispatcher: `connect`, `disconnect`, `execute` (augmented
-  promise), `getSettings`, `getAction`, `getEngine`, `getBaseURL`, `getSocket`,
-  `isConnected`, `init`, plus `on/once/off/emit` (extends the internal
-  `EventEmitter`). Transports: `'node'` (Socket.IO) and `'static'` (recorded).
-  Access keys: `issueAccessKey(hours?)`, `revokeAccessKey()`,
-  `getAccessKeyStatus()` (see README → "Temporary access keys").
+  promise), `setEmitLog`, `getSettings`, `getAction`, `getEngine`, `getBaseURL`,
+  `getSocket`, `getAuthorization`, `isConnected`, `init`, plus `on/once/off/emit`
+  (extends the internal `EventEmitter`). Transports: `'node'` (Socket.IO),
+  `'electron'`/`'nw'` (in-process `desk-base`), and `'static'` (recorded).
+  Access keys: `issueAccessKey(hoursOrOptions?)`, `listAccessKeys()`,
+  `revokeAccessKey(keyId?)`, `getAccessKeyStatus()` (see README → "Temporary
+  access keys"). `getSocket()` returns the `socket.io-client` `Socket` in
+  `'node'` mode, the in-process `desk-base` `EventEmitter` in
+  `'electron'`/`'nw'` mode, or `null` when `'static'` or disconnected.
 - `FileSystem` — virtual FS: `readFile`, `readURL`, `writeFile`, `writeJSON`,
   `writeCachedFile`, `mkdirp`, `exists`, `readDir`, `traverse`, `executeScript`,
   `includeScripts`, `downloadFile`, `getFileURL`, `getFileDirectory`,
-  `getFileName`, `getFileExtension`, `setBaseURL`/`getBaseURL`. Reads reuse the
-  connection's `Authorization` (Basic or access key — see invariant 8).
+  `getFileName`, `getFileExtension`, `setBaseURL`/`getBaseURL`. Reads use
+  `fetch` over HTTP(S) (reusing the connection's `Authorization` — Basic or
+  access key, see invariant 8) and `fs.promises.readFile` (with an
+  `XMLHttpRequest` fallback) for `file://` URLs.
 - `URLParameters` — `getParameter`, `parseParameters`.
 
 ## Build & test commands

@@ -32,8 +32,7 @@ class FileSystemManager {
 	}
 
 	getBaseURL () {
-		if ( !this.__baseURL ) this.__baseURL = Actions.getBaseURL() || defaultBaseURL();
-		return this.__baseURL;
+		return this.__baseURL || Actions.getBaseURL() || defaultBaseURL();
 	}
 
 	/**

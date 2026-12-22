@@ -47,23 +47,28 @@ const { Actions, FileSystem } = require( 'desk-web' );
 
 ### `Actions`
 
-Singleton RPC dispatcher over Socket.IO.
+Singleton RPC dispatcher over Socket.IO, in-process `desk-base`
+(Electron/NW.js), or static recordings.
 
 | Method | Description |
 |--------|-------------|
 | `connect(options)` | Connect to the server. `options` = `{ baseURL, username, password, accessKey, static }`. Returns a Promise. |
-| `disconnect()` | Disconnect the socket. |
+| `disconnect()` | Disconnect the socket or detach `desk-base` listeners. |
 | `execute(params, options)` | Run an action. Returns an **augmented Promise** (see below). |
+| `setEmitLog(value)` | Enable or disable backend `'log'` event emission. |
 | `getSettings()` | Snapshot of the server settings / available actions. |
 | `getAction(name)` | JSON snapshot of a single action definition. |
-| `getEngine()` | `'node'` or `'static'`. |
+| `getEngine()` | `'node'`, `'electron'`, `'nw'`, `'static'`, or `false` when disconnected. |
 | `getBaseURL()` | Resolved server base URL. |
-| `isConnected()` | Whether the socket is connected. |
+| `getSocket()` | Underlying transport handle (varies by engine; see below). |
+| `getAuthorization()` | Active `Authorization` header (`Basic` or `Bearer`), or `undefined`. |
+| `isConnected()` | Whether the socket or in-process backend is connected. |
 | `init()` | Resolves once settings/actions are ready. |
-| `issueAccessKey(hours?)` | Issue a temporary access key (see below). |
-| `revokeAccessKey()` | Revoke the current access key immediately. |
+| `issueAccessKey(hoursOrOptions?)` | Issue a temporary access key (legacy single key or scoped multi-key options; see below). |
+| `listAccessKeys()` | List scoped multi-keys and legacy key status (`{ keys, legacy }`). |
+| `revokeAccessKey(keyId?)` | Revoke the legacy key, or a specific scoped key by `keyId`. |
 | `getAccessKeyStatus()` | `{ status: 'active'|'inactive'|'expired', expiresAt, remainingMs }`. |
-| `on/once/off(event, cb)` | Listen to `'connect'`, `'disconnect'`, `'log'`, `'actionEvent'`, `'action finished'`, `'actions updated'`, `'changeReady'`. |
+| `on/once/off(event, cb)` | Listen to `'connect'`, `'disconnect'`, `'log'`, `'actionEvent'`, `'action started'`, `'action finished'`, `'actions updated'`, `'changeReady'`. |
 
 `Actions` extends a tiny internal `EventEmitter` (`on`, `once`, `off`, `emit`).
 
@@ -102,6 +107,35 @@ const res = await run;   // resolves with the response on success
 If you `connect({ static: true })` (or a `desk_startup_script` global is
 present), `Actions` runs against `actions.json` and `cache/responses.json`
 without a socket, replaying recorded responses.
+
+#### Electron / NW.js mode
+
+When `connect()` is called from a non-HTTP(S) page (e.g. `file://` or
+`chrome-extension://`) without `baseURL` or a `homeURL` cookie and
+`window.require('desk-base')` is available, `Actions` automatically runs
+against the in-process `desk-base` backend:
+
+- `getEngine()` returns `'electron'` or `'nw'` (detected via `window.nw`).
+- `baseURL` is set to `'file://' + deskBase.getRootDir()`.
+- Backend events (`'log'`, `'actionEvent'`, `'action started'`,
+  `'action finished'`, `'actions updated'`) are forwarded on `Actions`.
+- In Electron mode, `window.prompt` is wired to
+  `ipcRenderer.sendSync('prompt', { title, val })`.
+
+#### What `getSocket()` returns
+
+`Actions.getSocket()` exposes the underlying transport handle, which differs
+depending on the active engine:
+
+| Engine (`getEngine()`) | Return value | Notes |
+|------------------------|--------------|-------|
+| `'node'` (DESK server) | `socket.io-client` `Socket` instance | Connected to the server's `socket.io` endpoint; supports Socket.IO-specific features such as namespaces (`.io.nsps`) and custom server events (e.g. `password`). |
+| `'electron'` / `'nw'` (in-process desktop) | `desk-base` singleton (`EventEmitter`) | Exposes `execute()`, `getSettings()`, `getRootDir()`, `setEmitLog()`, etc. **Not** a Socket.IO `Socket` (`.io` and server-only socket events are absent). |
+| `'static'` (recorded / offline) or `false` (disconnected) | `null` | No live transport handle is attached. |
+
+For transport-agnostic code, prefer `Actions`'s own methods (`execute()`,
+`setEmitLog()`, `getSettings()`, etc.) and events (`on`/`once`/`off`) rather
+than calling `getSocket()` directly.
 
 #### Temporary access keys
 
@@ -146,8 +180,9 @@ Notes:
 
 ### `FileSystem`
 
-Promise-based virtual filesystem. Reads use `fetch`; writes and directory
-operations go through the RPC engine.
+Promise-based virtual filesystem. Reads use `fetch` over HTTP(S), and
+`fs.promises.readFile` (with an `XMLHttpRequest` fallback) for `file://` URLs;
+writes and directory operations go through the RPC engine.
 
 | Method | Description |
 |--------|-------------|
@@ -232,8 +267,7 @@ cached-result log replay, and kill.
 `desk-web` is a clean-room promise-based reimplementation of the non-widget
 core of the DESK client (`desk.Actions`, `desk.FileSystem`,
 `desk.URLParameters`), without the UI toolkit. Excluded by design: the
-widgets/UI, `AddLibs` (THREE/lodash/d3 injection), `Random`, and the
-Electron/NW.js IPC transport.
+widgets/UI, `AddLibs` (THREE/lodash/d3 injection), and `Random`.
 
 ## License
 

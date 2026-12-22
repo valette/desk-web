@@ -11,6 +11,27 @@
  * @returns {Promise<string>}
  */
 export async function readURL ( url, options = {} ) {
+	if ( url.startsWith( 'file://' ) ) {
+		const req = typeof window !== 'undefined' && typeof window.require === 'function'
+			? window.require
+			: null;
+		if ( req ) {
+			let filePath = decodeURIComponent( url.slice( 'file://'.length ).split( '?' )[ 0 ] );
+			if ( /^\/[A-Za-z]:\//.test( filePath ) ) filePath = filePath.slice( 1 );
+			return req( 'fs' ).promises.readFile( filePath, 'utf8' );
+		}
+		return new Promise( ( resolve, reject ) => {
+			const xhr = new XMLHttpRequest();
+			xhr.open( 'GET', url, true );
+			xhr.onload = () => {
+				if ( xhr.status === 200 || xhr.status === 0 ) resolve( xhr.responseText );
+				else reject( new Error( 'readURL failed (' + xhr.status + ') : ' + url ) );
+			};
+			xhr.onerror = () => reject( new Error( 'readURL failed : ' + url ) );
+			xhr.send( null );
+		} );
+	}
+
 	if ( !options.cache ) url += ( url.includes( '?' ) ? '&' : '?' ) + 'nocache=' + Math.random();
 	else if ( options.cache?.timeStamp ) url += ( url.includes( '?' ) ? '&' : '?' ) + 'nocache=' + options.cache.timeStamp;
 

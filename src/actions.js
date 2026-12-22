@@ -3,9 +3,11 @@
  * Promise-based, UI-free.
  *
  * Transports:
- *  - "node"  : Socket.IO client to a running desk server (default).
- *  - "static": reads actions.json + cache/responses.json from a static deployment
- *              (used when `static:true` or a `desk_startup_script` global is present).
+ *  - "node"     : Socket.IO client to a running desk server (default).
+ *  - "electron" : In-process `desk-base` backend inside Electron (`file://`).
+ *  - "nw"       : In-process `desk-base` backend inside NW.js (`file://`).
+ *  - "static"   : reads actions.json + cache/responses.json from a static deployment
+ *                 (used when `static:true` or a `desk_startup_script` global is present).
  */
 import { io } from 'socket.io-client';
 import { EventEmitter } from './internals/event-emitter.js';
@@ -23,10 +25,19 @@ function defaultBaseURL () {
 	return window.location.href.split( '?' ).shift();
 }
 
+function hostRequire ( id ) {
+	const req = typeof window !== 'undefined' && typeof window.require === 'function'
+		? window.require
+		: null;
+	if ( !req ) return null;
+	return req( id );
+}
+
 class ActionsManager extends EventEmitter {
 	constructor () {
 		super();
 		this.__socket = null;
+		this.__deskBaseListeners = [];
 		this.__baseURL = null;
 		this.__settings = { not_initialised : true, actions : [] };
 		this.__runningActions = {};
@@ -51,8 +62,25 @@ class ActionsManager extends EventEmitter {
 
 		this.__readyPromise = new Promise( resolve => {
 			this.__readyResolve = resolve;
-			if ( this.__static ) this.__initStatic();
-			else this.__initNode( options );
+			if ( this.__static ) {
+				this.__initStatic();
+				return;
+			}
+			if ( !options.baseURL && !getCookie( 'homeURL' ) &&
+				typeof window !== 'undefined' &&
+				!/^https?:$/.test( window.location?.protocol || '' ) ) {
+				let deskBase = null;
+				try {
+					deskBase = hostRequire( 'desk-base' );
+				} catch ( e ) {
+					deskBase = null;
+				}
+				if ( deskBase ) {
+					this.__initElectronNW( deskBase );
+					return;
+				}
+			}
+			this.__initNode( options );
 		} );
 
 		return this.__readyPromise;
@@ -60,13 +88,64 @@ class ActionsManager extends EventEmitter {
 
 	disconnect () {
 		if ( this.__socket ) {
-			this.__socket.disconnect();
+			if ( this.__deskBaseListeners && this.__deskBaseListeners.length ) {
+				for ( const [ ev, fn ] of this.__deskBaseListeners ) {
+					if ( typeof this.__socket.off === 'function' ) this.__socket.off( ev, fn );
+					else if ( typeof this.__socket.removeListener === 'function' ) this.__socket.removeListener( ev, fn );
+				}
+				this.__deskBaseListeners = [];
+			}
+			if ( typeof this.__socket.disconnect === 'function' ) {
+				this.__socket.disconnect();
+			}
 			this.__socket = null;
 		}
 		this.__engine = false;
+		this.__baseURL = null;
+		this.__settings = { not_initialised : true, actions : [] };
 		this.__authorization = undefined;
 		this.__readyPromise = null;
 		this.__readyResolve = null;
+	}
+
+	__initElectronNW ( deskBase ) {
+		this.__socket = deskBase;
+		if ( typeof deskBase.setLogToConsole === 'function' ) {
+			deskBase.setLogToConsole( false );
+		}
+		this.__baseURL = 'file://' + deskBase.getRootDir();
+		this.__engine = ( typeof window !== 'undefined' && typeof window.nw !== 'undefined' )
+			? 'nw'
+			: 'electron';
+
+		if ( this.__engine === 'electron' ) {
+			console.log( 'powered by electron.js' );
+			try {
+				const el = hostRequire( 'electron' );
+				const ipcRenderer = el && el.ipcRenderer;
+				if ( ipcRenderer ) {
+					window.prompt = ( title, val ) => ipcRenderer.sendSync( 'prompt', { title, val } );
+				}
+			} catch ( e ) {}
+		} else {
+			console.log( 'powered by nw.js' );
+		}
+
+		const bind = ( ev, fn ) => {
+			deskBase.on( ev, fn );
+			this.__deskBaseListeners.push( [ ev, fn ] );
+		};
+		bind( 'log', msg => this.emit( 'log', msg ) );
+		bind( 'actionEvent', msg => this.emit( 'actionEvent', msg ) );
+		bind( 'action started', POST => {
+			this.__runningActions[ POST.handle ] = { POST };
+			this.emit( 'action started', POST );
+		} );
+		bind( 'action finished', res => this.__onActionEnd( res ) );
+		bind( 'actions updated', settings => this.__setSettings( settings ) );
+
+		this.__setSettings( deskBase.getSettings() );
+		this.__readyResolve();
 	}
 
 	__initNode ( options ) {
@@ -174,7 +253,11 @@ class ActionsManager extends EventEmitter {
 
 			this.on( 'action finished', onEnd );
 			if ( !this.__socket ) { reject( new Error( 'not connected' ) ); return; }
-			this.__socket.emit( 'action', params );
+			if ( this.__engine === 'electron' || this.__engine === 'nw' ) {
+				this.__socket.execute( params );
+			} else {
+				this.__socket.emit( 'action', params );
+			}
 		} );
 
 		// Clean up per-run stream listener when the run settles. For a cached or
@@ -254,7 +337,19 @@ class ActionsManager extends EventEmitter {
 	__setSettings ( settings ) {
 		const wasInit = this.__settings && !this.__settings.not_initialised;
 		this.__settings = settings || this.__settings;
+		this.emit( 'actions updated', this.__settings );
 		if ( !wasInit ) this.emit( 'changeReady' );
+	}
+
+	setEmitLog ( value ) {
+		if ( !this.__socket ) return;
+		if ( this.__engine === 'electron' || this.__engine === 'nw' ) {
+			if ( typeof this.__socket.setEmitLog === 'function' ) {
+				this.__socket.setEmitLog( value );
+			}
+		} else {
+			this.__socket.emit( 'setEmitLog', value );
+		}
 	}
 
 	getSettings () {
@@ -279,6 +374,9 @@ class ActionsManager extends EventEmitter {
 	}
 
 	isConnected () {
+		if ( this.__engine === 'electron' || this.__engine === 'nw' ) {
+			return !!this.__socket;
+		}
 		return !!( this.__socket && this.__socket.connected );
 	}
 
