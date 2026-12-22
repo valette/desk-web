@@ -53,6 +53,10 @@ class FileSystemManager {
 	 * @returns {Promise<string>}
 	 */
 	readURL ( url, options = {} ) {
+		// Reuse the socket connection's credential (Basic or access key) so file
+		// reads work outside a browser too (Node), where there is no cookie jar.
+		const auth = Actions.getAuthorization();
+		if ( auth ) return fetchReadURL( url, { ...options, headers : { ...( options.headers || {} ), Authorization : auth } } );
 		return fetchReadURL( url, options );
 	}
 

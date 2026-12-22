@@ -51,7 +51,7 @@ Singleton RPC dispatcher over Socket.IO.
 
 | Method | Description |
 |--------|-------------|
-| `connect(options)` | Connect to the server. `options` = `{ baseURL, username, password, static }`. Returns a Promise. |
+| `connect(options)` | Connect to the server. `options` = `{ baseURL, username, password, accessKey, static }`. Returns a Promise. |
 | `disconnect()` | Disconnect the socket. |
 | `execute(params, options)` | Run an action. Returns an **augmented Promise** (see below). |
 | `getSettings()` | Snapshot of the server settings / available actions. |
@@ -60,6 +60,9 @@ Singleton RPC dispatcher over Socket.IO.
 | `getBaseURL()` | Resolved server base URL. |
 | `isConnected()` | Whether the socket is connected. |
 | `init()` | Resolves once settings/actions are ready. |
+| `issueAccessKey(hours?)` | Issue a temporary access key (see below). |
+| `revokeAccessKey()` | Revoke the current access key immediately. |
+| `getAccessKeyStatus()` | `{ status: 'active'|'inactive'|'expired', expiresAt, remainingMs }`. |
 | `on/once/off(event, cb)` | Listen to `'connect'`, `'disconnect'`, `'log'`, `'actionEvent'`, `'action finished'`, `'actions updated'`, `'changeReady'`. |
 
 `Actions` extends a tiny internal `EventEmitter` (`on`, `once`, `off`, `emit`).
@@ -99,6 +102,47 @@ const res = await run;   // resolves with the response on success
 If you `connect({ static: true })` (or a `desk_startup_script` global is
 present), `Actions` runs against `actions.json` and `cache/responses.json`
 without a socket, replaying recorded responses.
+
+#### Temporary access keys
+
+The server also accepts a short-lived access key in place of the
+username/password pair. This lets you hand a *scoped, expiring* credential to
+another client without sharing the account password. The key is returned **once**
+at issue time — plaintext is not kept afterwards, and the server stores only its
+SHA-256 hash (`tokenHash` in `password.json`).
+
+```js
+// owner / admin client (authenticated with username+password):
+const { token, expiresAt } = await Actions.issueAccessKey( 2 ); // 2 hours
+
+// another client, anywhere — access key is the only credential:
+await Actions.connect( { baseURL, accessKey : token } );
+await Actions.execute( { action : 'pwd', text : ' ' } );
+
+// revoke at will (owner/admin client):
+await Actions.revokeAccessKey();             // refuses the key for all future use (Bearer and ?token=)
+const st = await Actions.getAccessKeyStatus(); // { status: 'inactive' }
+```
+
+Notes:
+
+- `issueAccessKey(hours)` clamps to `1/60 … 720` hours server-side (default `2`).
+- Expired or revoked keys are refused by the server (`401` on HTTP, socket
+  handshake rejected) — no desk restart needed.
+- The key can also be passed as a `?token=<key>` query parameter on any desk
+  URL; it bootstraps the normal session cookie, which is useful from a plain
+  browser tab that cannot send an `Authorization` header. When the request
+  accepts HTML the server answers with a `302` to the **same URL without the
+  `token` parameter**, so the key leaves the address bar, history and access
+  logs immediately.
+- Every response sets `Referrer-Policy: no-referrer`, so a `?token=` key never
+  leaks through the `Referer` header. The auth cookie is marked `Secure` only
+  when the client is actually on HTTPS (`X-Forwarded-Proto` is honoured behind
+  a reverse proxy).
+- Revoking invalidates the key for all future use, but browser sessions that
+  already bootstrapped a `deskAuth` cookie from it keep working until that
+  cookie expires — revoke promptly if a key may have been cached in a URL or
+  history.
 
 ### `FileSystem`
 
@@ -149,6 +193,8 @@ See [`examples/`](examples/) — small HTML pages served over HTTP
 - `example-01-actions.html` — connect and list/run actions
 - `example-02-filesystem.html` — list a directory and read/write a file
 - `example-03-streaming.html` — run an action with streaming output + kill
+- `example-04-access-key.html` — issue / revoke / check status of a temporary
+  access key (works with `?username=...&password=...` or `?accessKey=...`)
 
 Run any static server from the package root, e.g.:
 

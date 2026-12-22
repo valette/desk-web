@@ -44,6 +44,13 @@ modules so web apps can talk to a desk server without the full UI stack.
    (`window`, `document`, `fetch`, `crypto.subtle`) and access them lazily.
 7. **Internal helpers are not exported.** `src/internals/` (`event-emitter.js`,
    `dom.js`, `sha1.js`) stays private; do not add it to `src/index.js`.
+8. **The connection credential travels with file reads.** The socket session
+   credential — Basic `{username,password}` **or** an access key, kept as
+   `Actions.getAuthorization()` — is reused as the `Authorization` header for
+   HTTP file reads (`FileSystem.readFile`/`readURL`, `downloadFile`). Keep this
+   plumbing in `src/filesystem.js` + `src/actions.js` wired to the connection:
+   "cleaning up" the header would silently break token-authenticated reads
+   (the whole point of the access key).
 
 ## Public API surface (from `src/index.js`)
 
@@ -51,10 +58,13 @@ modules so web apps can talk to a desk server without the full UI stack.
   promise), `getSettings`, `getAction`, `getEngine`, `getBaseURL`, `getSocket`,
   `isConnected`, `init`, plus `on/once/off/emit` (extends the internal
   `EventEmitter`). Transports: `'node'` (Socket.IO) and `'static'` (recorded).
+  Access keys: `issueAccessKey(hours?)`, `revokeAccessKey()`,
+  `getAccessKeyStatus()` (see README → "Temporary access keys").
 - `FileSystem` — virtual FS: `readFile`, `readURL`, `writeFile`, `writeJSON`,
   `writeCachedFile`, `mkdirp`, `exists`, `readDir`, `traverse`, `executeScript`,
   `includeScripts`, `downloadFile`, `getFileURL`, `getFileDirectory`,
-  `getFileName`, `getFileExtension`, `setBaseURL`/`getBaseURL`.
+  `getFileName`, `getFileExtension`, `setBaseURL`/`getBaseURL`. Reads reuse the
+  connection's `Authorization` (Basic or access key — see invariant 8).
 - `URLParameters` — `getParameter`, `parseParameters`.
 
 ## Build & test commands
@@ -64,7 +74,8 @@ modules so web apps can talk to a desk server without the full UI stack.
 - Integration test: `npm run test:integration`
   (spawns the real desk server with a temp `DESK_ROOTDIR` + free `PORT`,
   connects with `$USER`/`password`, exercises actions/fs/kill plus streaming
-  output and cached-result log replay)
+  output, cached-result log replay, and the access-key flow: issue → connect
+  with only the key → status → revoke → reconnect refused)
 
 ## Conventions
 

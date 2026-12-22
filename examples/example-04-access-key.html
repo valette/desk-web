@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>desk-web example 4 : access keys</title>
+<style>
+	body { font-family: sans-serif; margin: 2em; }
+	pre { background: #f4f4f4; padding: 1em; overflow: auto; max-height: 60vh; white-space: pre-wrap; }
+	button { margin-right: .5em; }
+	code { background: #eee; padding: .2em .4em; word-break: break-all; }
+</style>
+</head>
+<body>
+<h1>desk-web : temporary access keys</h1>
+<p>Optional URL params: <code>?baseURL=...&amp;username=...&amp;password=...</code> (or
+<code>&amp;accessKey=...</code> to connect using a previously issued key).</p>
+<p>Issue a short-lived key usable as a drop-in replacement for the username/password
+pair, then revoke it at will.</p>
+<button id="connect">Connect</button>
+<label>validity <input id="hours" value="2" style="width:4em"> hours</label>
+<button id="issue">Issue access key</button>
+<button id="revoke">Revoke</button>
+<button id="status">Status</button>
+<pre id="out">click "Connect"...</pre>
+
+<script type="module">
+	// The bundle sits next to the example pages in dist/, which is what the desk
+	// server exposes as the "web" dataDir, so import it from the same directory.
+	import { Actions } from './desk-web.mjs';
+
+	const out = document.getElementById( 'out' );
+	const params = new URLSearchParams( location.search );
+
+	document.getElementById( 'connect' ).onclick = async () => {
+		out.textContent = 'connecting...';
+		const opts = {
+			baseURL : params.get( 'baseURL' ) || undefined,
+			username : params.get( 'username' ) || undefined,
+			password : params.get( 'password' ) || undefined,
+			accessKey : params.get( 'accessKey' ) || undefined
+		};
+		await Actions.connect( opts );
+		const st = await Actions.getAccessKeyStatus();
+		out.textContent = 'connected.\nstatus : ' + JSON.stringify( st )
+			+ '\n\navailable actions:\n' + Object.keys( Actions.getSettings().actions ).join( '\n' );
+	};
+
+	document.getElementById( 'issue' ).onclick = async () => {
+		const hours = Number( document.getElementById( 'hours' ).value ) || 2;
+		try {
+			const res = await Actions.issueAccessKey( hours );
+			out.textContent += '\n\nissued (shown once):\n' + JSON.stringify( res, null, 2 );
+		} catch ( e ) {
+			out.textContent += '\n\nerror issuing: ' + e.message;
+		}
+	};
+
+	document.getElementById( 'revoke' ).onclick = async () => {
+		try {
+			const res = await Actions.revokeAccessKey();
+			out.textContent += '\n\n' + JSON.stringify( res );
+		} catch ( e ) {
+			out.textContent += '\n\nerror revoking: ' + e.message;
+		}
+	};
+
+	document.getElementById( 'status' ).onclick = async () => {
+		try {
+			const res = await Actions.getAccessKeyStatus();
+			out.textContent += '\n\nstatus : ' + JSON.stringify( res, null, 2 );
+		} catch ( e ) {
+			out.textContent += '\n\nerror: ' + e.message;
+		}
+	};
+</script>
+</body>
+</html>

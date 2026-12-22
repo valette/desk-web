@@ -7,14 +7,14 @@
 /**
  * Reads a URL using fetch. Rejects with an Error on HTTP failure.
  * @param {string} url
- * @param {Object} [options] {cache: boolean|{timeStamp}, forceText}
+ * @param {Object} [options] {cache: boolean|{timeStamp}, forceText, headers}
  * @returns {Promise<string>}
  */
 export async function readURL ( url, options = {} ) {
 	if ( !options.cache ) url += ( url.includes( '?' ) ? '&' : '?' ) + 'nocache=' + Math.random();
 	else if ( options.cache?.timeStamp ) url += ( url.includes( '?' ) ? '&' : '?' ) + 'nocache=' + options.cache.timeStamp;
 
-	const res = await fetch( url );
+	const res = await fetch( url, typeof options.headers === 'object' && options.headers ? { headers : options.headers } : undefined );
 	if ( !res.ok ) throw new Error( 'readURL failed (' + res.status + ') : ' + url );
 	return res.text();
 }

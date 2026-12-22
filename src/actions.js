@@ -37,7 +37,9 @@ class ActionsManager extends EventEmitter {
 	}
 
 	/**
-	 * @param {Object} [options] { baseURL, username, password, static }
+	 * @param {Object} [options] { baseURL, username, password, accessKey, static }
+	 *  `accessKey` replaces username/password with a temporary key when both
+	 *  username and password are absent (see issueAccessKey()).
 	 * @returns {Promise<void>} resolves when connected (and settings received)
 	 */
 	connect ( options = {} ) {
@@ -62,6 +64,9 @@ class ActionsManager extends EventEmitter {
 			this.__socket = null;
 		}
 		this.__engine = false;
+		this.__authorization = undefined;
+		this.__readyPromise = null;
+		this.__readyResolve = null;
 	}
 
 	__initNode ( options ) {
@@ -76,7 +81,11 @@ class ActionsManager extends EventEmitter {
 		}
 		if ( options.username && options.password ) {
 			extraHeaders = { Authorization : 'Basic ' + base64Encode( options.username + ':' + options.password ) };
+		} else if ( options.accessKey ) {
+			// a pre-issued temporary access key (see issueAccessKey())
+			extraHeaders = { Authorization : 'Bearer ' + options.accessKey };
 		}
+		this.__authorization = extraHeaders && extraHeaders.Authorization;
 
 		const socket = this.__socket = io( url, {
 			path,
@@ -289,6 +298,72 @@ class ActionsManager extends EventEmitter {
 
 	isConnected () {
 		return !!( this.__socket && this.__socket.connected );
+	}
+
+	/**
+	 * The Authorization header value used for this connection (Basic or Bearer),
+	 * or undefined when connecting without explicit credentials (browser cookie
+	 * session). Lets FileSystem reads reuse the same credential outside a browser.
+	 * @returns {string|undefined}
+	 */
+	getAuthorization () {
+		return this.__authorization;
+	}
+
+	/**
+	 * Issues a temporary access key (usable instead of username/password for a
+	 * limited time, e.g. in `connect({ accessKey })` from another client). The
+	 * key is returned once, at issue time only.
+	 * Pass a number of hours for the legacy single key, or an options object
+	 * `{ hours, label, preset, scope, multi }` to issue a scoped multi-key.
+	 * @param {Number|Object} [hoursOrOptions=2] validity in hours or options object
+	 * @returns {Promise} { status, expiresAt, remainingMs, token, ... }
+	 */
+	issueAccessKey ( hoursOrOptions = 2 ) {
+		if ( hoursOrOptions && typeof hoursOrOptions === 'object' ) {
+			const { hours = 2, ...rest } = hoursOrOptions;
+			return this.__accessKey( { issue : hours, ...rest } );
+		}
+		return this.__accessKey( { issue : hoursOrOptions } );
+	}
+
+	/**
+	 * Lists all scoped multi-keys (metadata only, never hashes or plaintext)
+	 * alongside the legacy single-key status.
+	 * @returns {Promise} { keys: Array, legacy: Object }
+	 */
+	listAccessKeys () {
+		return this.__accessKey( { list : true } );
+	}
+
+	/**
+	 * Revokes the current legacy access key, or a specific scoped key by id.
+	 * @param {string} [keyId] optional scoped key id
+	 * @returns {Promise} { status, keyId? }
+	 */
+	revokeAccessKey ( keyId ) {
+		return this.__accessKey( keyId ? { revoke : true, keyId } : { revoke : true } );
+	}
+
+	/**
+	 * @returns {Promise} { status: 'active'|'inactive'|'expired', ... }
+	 */
+	getAccessKeyStatus () {
+		return this.__accessKey( { status : true } );
+	}
+
+	__accessKey ( payload ) {
+		return new Promise( ( resolve, reject ) => {
+			const socket = this.__socket;
+			if ( !socket || !socket.connected ) {
+				reject( new Error( 'not connected' ) );
+				return;
+			}
+			socket.emit( 'accessKey', payload, result => {
+				if ( result && result.error ) reject( new Error( result.error ) );
+				else resolve( result );
+			} );
+		} );
 	}
 
 	/**
